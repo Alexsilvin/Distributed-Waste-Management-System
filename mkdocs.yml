@@ -1,0 +1,18 @@
+site_name: Distributed Waste Management System
+site_description: Documentation for the DWMS capstone project
+repo_url: https://github.com/sas-bergson/Distributed-Waste-Management-System
+repo_name: sas-bergson/Distributed-Waste-Management-System
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - search.highlight
+    - search.suggest
+
+nav:
+  - Home: index.md
+  - Feature Guides:
+      - Report form and offline reporting: guide/report-form-offline.md
