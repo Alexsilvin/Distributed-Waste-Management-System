@@ -32,3 +32,4 @@ sync them with the Location Reporting API.
 
 - [Project documentation home](../index.md)
 - [Documentation contribution policy](../CONTRIBUTING-docs.md)
+- [Version française](fr/index.md)
