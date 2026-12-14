@@ -27,7 +27,7 @@
 | Reporter implementation scaffold | TypeScript `^7.0.2`, Vite `^8.4.1`, Vitest `^5.1.2`, pnpm `12.26.0` | [PR #204](https://github.com/sas-bergson/Distributed-Waste-Management-System/pull/204) adds report types, a `ReportApi` interface, an in-memory mock, fixtures, and unit tests. It does **not** yet add the React form, real HTTP client, or offline outbox. |
 | Repository UI conventions | React 18, Vite, TanStack Query, `react-hook-form`; TypeScript 5.x | Required by `CONTRIBUTING.md`; React/data-form dependencies are not present in the package manifest described by PR #204. |
 | Reporter end-to-end tests | Playwright Test `1.49.1`, TypeScript `5.6.3` | [Draft PR #137](https://github.com/sas-bergson/Distributed-Waste-Management-System/pull/137) adds Playwright specs in `tests/e2e/reporter/`, with a separate `tests/e2e` package. The author reports the tests compile/list but have not been run against the real reporter implementation. |
-| This documentation site | MkDocs `1.6.1`, Material for MkDocs `9.7.0`, `pymdownx.superfences`, Mermaid `11.4.1` | Defined in `docs/requirements.txt` and `mkdocs.yml`; Mermaid diagrams render in the published site. |
+| This documentation site | MkDocs `1.6.1`, Material for MkDocs `9.5.49`, `mkdocs-swagger-ui-tag` `0.8.1` | Defined in `docs/requirements.txt`. The shared `mkdocs.yml` formats Mermaid fences but does not load a Mermaid JavaScript runtime, so diagrams currently appear as source code. Rendering requires an agreed shared-site change or static diagram assets. |
 
 !!! warning "Resolve the TypeScript version mismatch"
     The implementation scaffold requests TypeScript `^7.0.2`, while
@@ -37,7 +37,7 @@
     imply that the React form stack is already installed just because it is
     specified by the repository conventions.
 
-The PRs are open as of 2026-12-13. Their work is useful integration evidence,
+The PRs are open as recorded in the source review. Their work is useful integration evidence,
 but a proposed interface, mock, or test assumption is not proof that the
 production API or reporter behavior is implemented. This guide separates
 current PR evidence from required behavior and unresolved integration points.
@@ -322,7 +322,9 @@ system-level decisions owned by the API, authentication, or Feature 44.
 - **Consequences:** Storage quota and eviction remain browser-controlled.
   Surface storage failures before claiming a report was saved; do not silently
   fall back to memory-only success. Provide queue/storage guidance if quota is
-  exhausted. Do not persist credentials or unrelated personal data.
+  exhausted. Do not persist credentials or unrelated personal data. See the
+  [IndexedDB lifecycle guide](03-indexeddb-lifecycle.md) for stores, migrations,
+  recovery, retention, and deletion rules.
 
 ### ADR 43-3 — Stable ULID outbox identity
 
@@ -342,8 +344,8 @@ system-level decisions owned by the API, authentication, or Feature 44.
 ### ADR 43-4 — Persist-before-send and explicit state machine
 
 - **Decision:** Commit the complete report and evidence locally before
-  transmission. Model synchronization using the persisted states in this
-  guide.
+  transmission. Model synchronization using the persisted states in the
+  [IndexedDB lifecycle guide](03-indexeddb-lifecycle.md).
 - **Reason:** The user must not lose a report when connectivity fails during
   submission, and UI status must survive restarts.
 - **Consequences:** A local save can succeed while server submission is
@@ -372,152 +374,54 @@ system-level decisions owned by the API, authentication, or Feature 44.
   response details spread across components.
 - **Consequences:** Keep the transport adapter isolated. Verify the actual
   gateway route, auth handling, and response/error envelope against the
-  Feature 18 OpenAPI contract when the HTTP client is implemented.
+  Feature 18 OpenAPI contract when the HTTP client is implemented. See
+  [API contracts and examples](02-api-contracts.md).
 
-## 5. Data and API contracts
+## 5. Module contracts and detailed guides
 
-### Local outbox record
+The overview keeps the product and architecture decisions together. Concrete
+wire formats and browser-storage mechanics live in focused companion guides so
+each contract has one detailed source:
 
-The test contract in PR #137 and the reporter PWA contract cited by PR #204
-currently define the outbox shape below. Keep the report body in `payload`;
-store optional photo blobs separately in IndexedDB, keyed to `local_id`, until
-Feature 19's upload contract is available. Do not encode images as base64
-strings.
-
-```ts
-type QueueState = "pending" | "syncing" | "failed" | "synced";
-
-interface QueuedReport {
-  local_id: string; // ULID; also sent as X-Idempotency-Key.
-  payload: ReportCreate;
-  queued_at: string; // ISO 8601 UTC; local queue time.
-  state: QueueState;
-  attempts: number;
-}
-```
-
-`payload.observed_at` records when the waste was observed; `queued_at` records
-when the browser saved it. Do not replace `observed_at` with the later sync
-time. `synced` may be a transient state during UI confirmation, but the
-unsynced outbox is cleared after successful no-photo synchronization, matching
-PR #137. If implementation metadata such as a sanitized error or lease
-expiration is needed, keep it in a documented extension or companion store
-without changing the agreed `ReportCreate` payload.
-
-### Frontend API adapter
-
-The current PR contract snapshot is:
-
-```http
-POST /v1/api/locations/reports
-Authorization: Bearer <session-access-token>
-X-Idempotency-Key: <QueuedReport.local_id>
-Content-Type: application/json
-```
-
-The `ReportCreate` JSON body allows only these fields:
-
-```ts
-interface ReportCreate {
-  latitude: number; // -90..90
-  longitude: number; // -180..180
-  accuracy_m?: number; // 0..10_000
-  location_source?: "gps" | "manual_pin";
-  amount_bucket: "empty" | "low" | "moderate" | "high" | "overflow";
-  waste_type:
-    | "household"
-    | "plastic"
-    | "organic"
-    | "construction"
-    | "electronic"
-    | "hazardous"
-    | "mixed"
-    | "other";
-  description?: string; // at most 500 characters
-  observed_at?: string; // ISO 8601; not in the future
-}
-```
-
-The API rejects unknown fields. Reporter and tenant identity come from the
-authenticated session; never send reporter IDs or server-managed fields in the
-create body. The API response model in PR #204 includes `id`, `tenant_id`,
-coordinates, `location_source`, `amount_bucket`, `waste_type`, `description`,
-server `status`, reporter identity/role, `observed_at`, `created_at`,
-`updated_at`, and `version`. The mock defaults `location_source` to `gps`,
-`status` to `open`, and `version` to 1. Treat those mock defaults as contract
-evidence to verify against the Feature 18 OpenAPI definition, not as proof of
-deployed endpoint behavior. The API report-status values are `open`,
-`collection_requested`, `collected`, and `invalid`; these are distinct from the
-local outbox states `pending`, `syncing`, and `failed`.
-
-The `ReportApi` interface in PR #204 also has `listReports`, `getReport`, and
-`updateReport`; update passes the expected report `version`, sent by a future
-HTTP adapter as `If-Match`. Its mock models stale-version failure as HTTP 412
-and invalid create/update data as HTTP 422. Feature 43's create/offline flow
-must use the same interface rather than call the mock directly.
-
-There is a response-fixture mismatch to resolve: `ReportApi.createReport`
-returns the full `Report` type and the implementation mock does so, while the
-E2E helper in PR #137 currently mocks a create response containing only
-`{ "id": "..." }`. Agree the minimum accepted create response with the Feature
-18 owner, then update the E2E mock to match it before using the tests as an
-integration gate. Do not weaken runtime response validation to hide this
-mismatch.
-
-Photos are **not** fields on `ReportCreate` and must not be sent as multipart
-data to this endpoint. Integrate them through Feature 19's separate photo
-attachment API after its contract is available. PR #137 marks offline photo
-sync as `test.fixme`; retain the local blob until the attachment service
-confirms upload.
-
-The adapter must validate response shape at runtime; malformed success
-responses are not success. Confirm the exact base URL, auth integration,
-response/error envelope, and accepted status codes against the Feature 18
-OpenAPI contract before shipping the real HTTP adapter.
-
-### Error classification and retry policy
-
-| Outcome | Local state/action |
+| Guide | What it defines |
 |---|---|
-| Offline, DNS/connection failure, timeout, rate limit, or server 5xx | Keep report. Return to `Pending sync`. Retry with bounded exponential delay and jitter while app is active. Honor `Retry-After` when supplied. |
-| Authentication expired/unauthorized | Keep report. Pause automatic attempts, show sign-in/re-authentication guidance, and retry after session renewal. Never discard the queue. |
-| API 422 for a new online submission | Remove the temporary outbox item so the invalid report is not shown as queued; keep the entered values in the form and show safe field-level errors. This matches the online 422 case in PR #137. |
-| API 422 while syncing an already queued report | Keep the report and evidence as `Failed`, show the safe field-level explanation, and offer correction/retry. Do not retry unchanged invalid data indefinitely. |
-| Forbidden/not permitted | Keep report as `Failed` or paused according to the agreed auth contract; show a safe permissions message and a support/re-authentication route. |
-| Idempotent replay | Treat a valid existing-report response as success, show confirmation, and clear the confirmed item from the unsynced outbox. |
-| Unknown/malformed response | Keep the stable ID and report. Treat as uncertain/retryable only when safe under server idempotency; log diagnostics without payload, photos, or tokens. |
-| Local storage quota/write failure | Do not show queued/saved success and do not send a request before durable save. Preserve form contents in memory while the page remains open and explain how to free space or remove evidence. |
+| [Reporter API contracts and examples](02-api-contracts.md) | Data received from authentication/location/API modules; exact `ReportCreate` JSON, request headers, response model, normalized errors, examples, and unresolved API mismatches. |
+| [Reporter IndexedDB lifecycle](03-indexeddb-lifecycle.md) | `QueuedReport` storage, object-store proposal, migration, sync state transitions, multi-tab recovery, quota, retention, and deletion. |
+| [Reporter developer quickstart](../guides/02-developer-quickstart.md) | Prerequisites, package commands, Playwright setup, current PR limitations, and local docs preview. |
 
-Retry policy must be bounded per active session (maximum attempts and maximum
-delay configurable in code with safe defaults), avoid tight loops, and reset
-only through an explicit retry or a successful attempt. The outbox remains
-available after automatic retries stop. Do not implement deletion of failed
-reports as a hidden cleanup behavior.
+Implementation boundary summary:
 
-## 6. Synchronization and concurrency rules
+- The authenticated session supplies identity/credentials; reporter identity
+  is not a request-body field.
+- Geolocation/manual location controls supply WGS 84 coordinates and a
+  `gps`/`manual_pin` source.
+- Feature 18 receives `ReportCreate` JSON. Feature 19 photo uploads are a
+  separate API flow; photos are not fields on report creation.
+- Offline submission uses an immutable payload and one stable ULID
+  `local_id`, sent as `X-Idempotency-Key`.
+- Validate every API response at runtime. The current implementation PR's full
+  `Report` response and the E2E PR's `{ "id": "..." }` mock still need
+  alignment.
 
-1. Create the stable ID once, atomically persist report and evidence, then
-   acknowledge local save to the UI.
-2. Select eligible reports in ascending `queued_at` order; break ties by
-   `local_id`. Do not let a newer report overtake an older eligible report.
-3. Claim one report in a short IndexedDB transaction. Store a lease/claim token
-   and expiration so multiple tabs do not submit simultaneously.
-4. Never hold an IndexedDB transaction open across a network request.
-5. Before sending, persist `syncing`, attempt metadata, and the lease. Send the
-   immutable `payload` and stable `X-Idempotency-Key`.
-6. On successful response, validate the server report and remove a no-photo
-   item from the unsynced outbox before releasing the lease. Show an
-   `Synchronized` confirmation; use the server-backed report view for later
-   history. Do not retain a confirmed item in the unsynced queue.
-7. On transient failure, persist retry metadata, return to `PendingSync`, and
-   release the lease. On permanent failure, persist `Failed` and a sanitized
-   error.
-8. On startup, recover expired claims and stale `Syncing` entries to
-   `PendingSync`; safe recovery relies on server idempotency.
-9. A manual retry uses the same `local_id` and does not create another
-   local item.
-10. Use `online` as a hint only; a successful API request is the actual proof
-    that the service is reachable.
+## 6. Synchronization overview
+
+- Save the immutable request payload and stable local ID before claiming that
+  the report is safely queued or sending it.
+- Synchronize in FIFO order. Use an expiring cross-tab claim; never hold an
+  IndexedDB transaction open while waiting for the network.
+- A `401` pauses synchronization without discarding the report. A `422` on a
+  new online submission keeps form values editable and removes the rejected
+  temporary queue item; a `422` on a previously queued item remains visible as
+  `failed`.
+- A successful no-photo report is removed from the unsynced outbox after the
+  server response is validated. Preserve photo blobs until Feature 19 confirms
+  upload.
+- Use the `online` event only as a retry hint. The API response determines
+  whether synchronization succeeded.
+
+See the [IndexedDB lifecycle guide](03-indexeddb-lifecycle.md) for transaction,
+recovery, retry, and cleanup rules, and the
+[API contract guide](02-api-contracts.md) for request/response examples.
 
 ## 7. Security, privacy, and data handling
 
@@ -642,7 +546,8 @@ frontend/reporter/
 Keep a single source of truth for report state transitions and validation. Do
 not duplicate sync rules in UI components. If the repository already has a
 reporter scaffold, adapt its structure instead of creating parallel app
-packages.
+packages. The setup commands and current package limitations are documented in
+the [developer quickstart](../guides/02-developer-quickstart.md).
 
 ## 11. Runtime configuration and deployment
 
@@ -687,18 +592,17 @@ Feature 44.
 
 The reporter should have its own package and lifecycle under
 `frontend/reporter/`; it must not require the dashboard or a backend container
-to install, type-check, test, or build. Provide the repository-standard package
-scripts for development, production build/preview, lint, type-check, unit
-tests, and browser tests. Local development may use a Vite API proxy or an
-explicit fake API fixture, but fake behavior must be clearly separated from
-production configuration and must never be treated as evidence of API
-integration.
+to install, type-check, test, or build. Package commands, the separate E2E
+package, and the current missing-app limitation are covered in the
+[developer quickstart](../guides/02-developer-quickstart.md).
 
 ## 12. Verification plan
 
 Use the project's prescribed React/Vite, TypeScript, Vitest, and Playwright
 tooling where present. Keep tests deterministic and use a fake API, fake clock,
-and synthetic photo blobs.
+and synthetic photo blobs. See the
+[developer quickstart](../guides/02-developer-quickstart.md) for exact package
+commands and the [API guide](02-api-contracts.md) for request/response fixtures.
 
 ### Unit and component tests
 
@@ -840,6 +744,9 @@ idempotency key.
 ## 14. Related project references
 
 - [Documentation home](../index.md)
+- [API contracts and examples](02-api-contracts.md)
+- [IndexedDB lifecycle](03-indexeddb-lifecycle.md)
+- [Developer quickstart](../guides/02-developer-quickstart.md)
 
 Repository references: `README.md` (objectives and system architecture),
 `SUB_MODULES.md` (feature ownership and dependencies), and

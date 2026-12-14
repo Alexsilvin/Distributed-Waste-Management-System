@@ -1,30 +1,52 @@
-site_name: Distributed Waste Management System
-site_description: Documentation for the DWMS capstone project
+# Shared documentation site for DWMS (built by MkDocs, published on Read the Docs).
+# There is deliberately no `nav:` key: MkDocs builds the navigation from the
+# folder tree under docs/, so a group adds its own folder (for example
+# docs/analytics/) without ever editing this file.
+site_name: Distributed Waste Management System (DWMS)
+site_description: Documentation for the DWMS cloud-native microservices platform.
 repo_url: https://github.com/sas-bergson/Distributed-Waste-Management-System
-repo_name: sas-bergson/Distributed-Waste-Management-System
+edit_uri: edit/main/docs/
+docs_dir: docs
+site_dir: _build/site
+strict: true
+
+exclude_docs: |
+  requirements.txt
+  templates/
 
 theme:
   name: material
   features:
     - navigation.sections
-    - navigation.expand
     - navigation.top
-    - search.highlight
-    - search.suggest
+    - content.code.copy
+    - content.action.edit
+
+plugins:
+  - search
+  - swagger-ui-tag
+
+validation:
+  nav:
+    omitted_files: warn
+  links:
+    not_found: warn
+    absolute_links: warn
+    unrecognized_links: warn
 
 markdown_extensions:
   - admonition
+  - tables
+  - toc:
+      permalink: true
+  # Syntax highlighting for code blocks.
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  # Fenced blocks, including ```mermaid diagrams.
   - pymdownx.superfences:
       custom_fences:
         - name: mermaid
           class: mermaid
           format: !!python/name:pymdownx.superfences.fence_code_format
-
-extra_javascript:
-  - https://unpkg.com/mermaid@11.4.1/dist/mermaid.min.js
-  - javascripts/mermaid-init.js
-
-nav:
-  - Home: index.md
-  - Feature Guides:
-      - Report form and offline reporting: guide/report-form-offline.md

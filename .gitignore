@@ -29,9 +29,6 @@ playwright-report/
 test-results/
 *.log
 
-# --- Documentation ----------------------------------------------------------
-site/
-
 # --- Data & dumps -----------------------------------------------------------
 *.sql.gz
 *.dump
@@ -43,3 +40,6 @@ uploads/
 .idea/
 .DS_Store
 Thumbs.db
+
+# MkDocs build output
+_build/
